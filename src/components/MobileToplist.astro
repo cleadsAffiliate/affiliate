@@ -1,0 +1,1041 @@
+---
+interface MobileUnit {
+  unitName: string;
+  programId: number;
+  programName: string;
+  trackingURL: string;
+  logoUrl: string;
+  monthlyPrice: number;
+  minimumPrice?: number;
+  discountPrice?: number;
+  discountMinimumPrice?: number;
+  initialFee?: number;
+  minimumSubscriptionPeriod?: number;
+  unlimitedHoursEU?: boolean;
+  unlimitedHoursDK?: boolean;
+  hoursIncludedEU?: number;
+  hoursIncludedDK?: number;
+  unlimitedDataDK?: boolean;
+  unlimitedDataEU?: boolean;
+  dataDK?: number;
+  dataEU?: number;
+  unlimitedSMS?: boolean;
+  unlimitedMMS?: boolean;
+  '5g'?: boolean;
+  eSim?: boolean;
+  streaming?: boolean;
+  music?: boolean;
+  usp1?: string;
+  usp2?: string;
+  usp3?: string;
+  operatorNetwork?: string;
+  campaignInfo?: string;
+  promotionText?: string;
+  uniqueId: number;
+}
+
+interface ApiResponse {
+  feedName: string;
+  market: string;
+  currency: string;
+  lastUpdated: string;
+  units: MobileUnit[];
+}
+
+let units: MobileUnit[] = [];
+let lastUpdated = '';
+let currency = 'DKK';
+
+try {
+  const response = await fetch(
+    'https://api.adtraction.com/v3/public/data/dk/mobile?channelId=1986899772'
+  );
+  if (response.ok) {
+    const data: ApiResponse = await response.json();
+    units = data.units || [];
+    lastUpdated = data.lastUpdated;
+    currency = data.currency || 'DKK';
+  }
+} catch (e) {
+  console.error('Failed to fetch mobile data', e);
+}
+
+function normalizeProvider(name: string | undefined): string {
+  if (!name) return 'Ukendt';
+  const trimmed = name.trim();
+  if (trimmed.toLowerCase().startsWith('oister')) return 'Oister';
+  if (trimmed.toLowerCase().startsWith('telmore')) return 'Telmore';
+  return trimmed.split(/\s+/)[0];
+}
+
+function getPrice(u: MobileUnit): number {
+  return (
+    u.discountPrice ??
+    u.discountMinimumPrice ??
+    u.minimumPrice ??
+    u.monthlyPrice
+  );
+}
+
+function getRegularPrice(u: MobileUnit): number {
+  return u.minimumPrice ?? u.monthlyPrice;
+}
+
+function getDataAmount(u: MobileUnit): number {
+  if (u.unlimitedDataDK) return Number.MAX_SAFE_INTEGER;
+  return u.dataDK ?? 0;
+}
+
+function getDataLabel(u: MobileUnit): string {
+  if (u.unlimitedDataDK) return 'Fri data';
+  if (u.dataDK != null) return `${u.dataDK} GB`;
+  return '–';
+}
+
+function getHoursLabel(u: MobileUnit): string {
+  if (u.unlimitedHoursDK) return 'Fri tale';
+  if (u.hoursIncludedDK != null) return `${u.hoursIncludedDK} timer`;
+  return '–';
+}
+
+function getEUDataLabel(u: MobileUnit): string {
+  if (u.unlimitedDataEU) return 'Fri data';
+  if (u.dataEU != null) return `${u.dataEU} GB`;
+  return '–';
+}
+
+function getBindingLabel(u: MobileUnit): string {
+  if (!u.minimumSubscriptionPeriod) return 'Ingen';
+  return `${u.minimumSubscriptionPeriod} mdr`;
+}
+
+type RoamingScope = 'world' | 'extended' | null;
+
+function getRoamingScope(u: MobileUnit): RoamingScope {
+  const text = [u.usp1, u.usp2, u.usp3, u.campaignInfo, u.promotionText]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (/uden\s*for\s*eu|udenfor\s*eu|hele\s*verden|\bverden\b|globalt|internationalt/.test(text)) {
+    return 'world';
+  }
+  if (/\b(norge|island|færøerne|schweiz|storbritannien|uk)\b/.test(text)) {
+    return 'extended';
+  }
+  return null;
+}
+
+function getRoamingLabel(scope: RoamingScope): string {
+  if (scope === 'world') return 'Roaming verden';
+  if (scope === 'extended') return 'Roaming udenfor EU';
+  return '';
+}
+
+function isNoBinding(u: MobileUnit): boolean {
+  return !u.minimumSubscriptionPeriod;
+}
+
+const operators = [
+  ...new Set(units.map((u) => u.operatorNetwork).filter(Boolean)),
+].sort() as string[];
+const providers = [...new Set(units.map((u) => normalizeProvider(u.unitName)))]
+  .sort((a, b) => a.localeCompare(b, 'da'));
+
+const sortedUnits = [...units].sort((a, b) => getPrice(a) - getPrice(b));
+
+const formatDate = (dateStr: string) => {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    return d.toLocaleDateString('da-DK', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+};
+
+const totalCount = units.length;
+---
+
+<section class="mb-toplist" aria-labelledby="toplist-heading">
+  <div class="mb-container">
+    <header class="mb-header">
+      <h2 id="toplist-heading">Find det bedste mobilabonnement</h2>
+      <p class="mb-lede">
+        Sammenlign priser, data og tale fra Danmarks førende mobilselskaber
+      </p>
+      {
+        lastUpdated && (
+          <p class="mb-updated">Senest opdateret {formatDate(lastUpdated)}</p>
+        )
+      }
+    </header>
+
+    <div class="mb-layout">
+      <aside class="mb-sidebar" aria-label="Filtrer abonnementer">
+        <details class="mb-filters-details" open>
+          <summary class="mb-filters-summary">Filtre</summary>
+          <form class="mb-filters" role="search">
+            <fieldset class="mb-filter">
+              <legend>Operatør</legend>
+              <select id="filter-operator" data-filter="operator">
+                <option value="">Alle netværk</option>
+                {operators.map((o) => <option value={o}>{o}</option>)}
+              </select>
+            </fieldset>
+
+            <fieldset class="mb-filter">
+              <legend>Udbyder</legend>
+              <select id="filter-provider" data-filter="provider">
+                <option value="">Alle udbydere</option>
+                {providers.map((p) => <option value={p}>{p}</option>)}
+              </select>
+            </fieldset>
+
+            <fieldset class="mb-filter mb-filter-radio">
+              <legend>Mindst data</legend>
+              <label class="mb-radio">
+                <input type="radio" name="data" value="0" data-filter="data" checked />
+                <span>Alle</span>
+              </label>
+              <label class="mb-radio">
+                <input type="radio" name="data" value="30" data-filter="data" />
+                <span>Mindst 30 GB</span>
+              </label>
+              <label class="mb-radio">
+                <input type="radio" name="data" value="100" data-filter="data" />
+                <span>Mindst 100 GB</span>
+              </label>
+              <label class="mb-radio">
+                <input type="radio" name="data" value="unlimited" data-filter="data" />
+                <span>Fri data</span>
+              </label>
+            </fieldset>
+
+            <fieldset class="mb-filter mb-filter-checkbox">
+              <legend>Egenskaber</legend>
+              <label class="mb-check">
+                <input type="checkbox" data-filter="5g" value="1" />
+                <span>Vis kun 5G</span>
+              </label>
+              <label class="mb-check">
+                <input type="checkbox" data-filter="esim" value="1" />
+                <span>eSim</span>
+              </label>
+              <label class="mb-check">
+                <input type="checkbox" data-filter="streaming" value="1" />
+                <span>Med streaming</span>
+              </label>
+              <label class="mb-check">
+                <input type="checkbox" data-filter="binding" value="1" />
+                <span>Ingen binding</span>
+              </label>
+            </fieldset>
+
+            <button type="reset" class="mb-reset" data-reset>Nulstil filtre</button>
+          </form>
+        </details>
+      </aside>
+
+      <div class="mb-main">
+        <div class="mb-toolbar">
+          <p class="mb-count" aria-live="polite">
+            <strong id="visible-count">{totalCount}</strong> af {totalCount} abonnementer
+          </p>
+          <div class="mb-sort">
+            <label for="sort-by">Sortér efter</label>
+            <select id="sort-by" data-filter="sort">
+              <option value="price-asc">Pris (lavest først)</option>
+              <option value="price-desc">Pris (højest først)</option>
+              <option value="data-desc">Mest data</option>
+              <option value="data-asc">Mindst data</option>
+            </select>
+          </div>
+        </div>
+
+        <ol class="mb-list" id="toplist" aria-live="polite">
+          {
+            sortedUnits.map((unit, index) => {
+              const provider = normalizeProvider(unit.unitName);
+              const price = getPrice(unit);
+              const regularPrice = getRegularPrice(unit);
+              const hasDiscount = price < regularPrice;
+              const dataAmount = getDataAmount(unit);
+              const roamingScope = getRoamingScope(unit);
+              return (
+                <li
+                  class="mb-item"
+                  data-provider={provider}
+                  data-operator={unit.operatorNetwork ?? ''}
+                  data-data={String(dataAmount)}
+                  data-5g={unit['5g'] ? '1' : '0'}
+                  data-esim={unit.eSim ? '1' : '0'}
+                  data-streaming={unit.streaming ? '1' : '0'}
+                  data-binding={isNoBinding(unit) ? '0' : '1'}
+                  data-price={String(price)}
+                >
+                  <article>
+                    <header class="mb-item-header">
+                      <div class="mb-logo">
+                        <img
+                          src={unit.logoUrl}
+                          alt={`${provider} logo`}
+                          loading="lazy"
+                        />
+                      </div>
+                      <div class="mb-title">
+                        <h3 class="mb-provider">{provider}</h3>
+                        {unit.campaignInfo && (
+                          <p class="mb-campaign">{unit.campaignInfo}</p>
+                        )}
+                        <div class="mb-badges">
+                          {unit['5g'] && (
+                            <span class="mb-badge mb-badge-5g">5G</span>
+                          )}
+                          {roamingScope && (
+                            <span class="mb-badge mb-badge-roaming">
+                              {getRoamingLabel(roamingScope)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div class="mb-price-area">
+                        <div class="mb-price">
+                          <span class="mb-price-value">{price}</span>
+                          <span class="mb-price-unit">{currency}/md</span>
+                        </div>
+                        {hasDiscount && (
+                          <p class="mb-price-original">
+                            <s>Normalt {regularPrice} kr/md</s>
+                          </p>
+                        )}
+                        {unit.promotionText && (
+                          <p class="mb-promotion">{unit.promotionText}</p>
+                        )}
+                      </div>
+                      <div class="mb-cta">
+                        <a
+                          href={unit.trackingURL}
+                          target="_blank"
+                          rel="nofollow sponsored noopener"
+                          class="mb-cta-link"
+                        >
+                          Se tilbud
+                          <span class="visually-hidden">hos {provider}</span>
+                        </a>
+                      </div>
+                    </header>
+
+                    <dl class="mb-specs">
+                      <div class="mb-spec">
+                        <dt>Data</dt>
+                        <dd>{getDataLabel(unit)}</dd>
+                      </div>
+                      <div class="mb-spec">
+                        <dt>Data i EU</dt>
+                        <dd>{getEUDataLabel(unit)}</dd>
+                      </div>
+                      <div class="mb-spec">
+                        <dt>Tale</dt>
+                        <dd>{getHoursLabel(unit)}</dd>
+                      </div>
+                      <div class="mb-spec">
+                        <dt>Binding</dt>
+                        <dd>{getBindingLabel(unit)}</dd>
+                      </div>
+                    </dl>
+                  </article>
+                </li>
+              );
+            })
+          }
+        </ol>
+
+        <p class="mb-empty" hidden role="status">
+          Ingen abonnementer matcher dine filtre. Prøv at justere dem.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .mb-toplist {
+    background-color: #f7f8fa;
+    padding: 4rem 1.5rem;
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+      Arial, sans-serif;
+    color: #1a1a1a;
+  }
+
+  .mb-container {
+    max-width: 1080px;
+    margin-inline: auto;
+  }
+
+  .mb-header {
+    text-align: center;
+    margin-bottom: 2.5rem;
+  }
+
+  .mb-header h2 {
+    font-size: clamp(1.75rem, 4vw, 2.5rem);
+    margin: 0 0 0.75rem;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.2;
+  }
+
+  .mb-lede {
+    font-size: 1.125rem;
+    color: #475569;
+    margin: 0 0 0.5rem;
+  }
+
+  .mb-updated {
+    font-size: 0.875rem;
+    color: #94a3b8;
+    margin: 0;
+  }
+
+  .mb-layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  /* Sidebar */
+  .mb-sidebar {
+    position: sticky;
+    top: 1rem;
+  }
+
+  .mb-filters-details {
+    width: 100%;
+  }
+
+  .mb-filters-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    padding: 0.5rem 0;
+    font-weight: 700;
+    font-size: 1rem;
+    color: #0f172a;
+    list-style: none;
+    user-select: none;
+  }
+
+  .mb-filters-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .mb-filters-summary::after {
+    content: '';
+    width: 1rem;
+    height: 1rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%2364748b'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z' clip-rule='evenodd' /%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: contain;
+    transition: transform 0.2s ease;
+  }
+
+  .mb-filters-details[open] .mb-filters-summary::after {
+    transform: rotate(180deg);
+  }
+
+  .mb-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding-top: 1rem;
+  }
+
+  .mb-reset {
+    background: none;
+    color: #475569;
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 500;
+    padding: 0.625rem 1rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease;
+    width: 100%;
+  }
+
+  .mb-reset:hover {
+    background-color: #f1f5f9;
+    border-color: #cbd5e1;
+  }
+
+  .mb-filter {
+    border: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .mb-filter legend {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #334155;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 0.25rem;
+    padding: 0;
+  }
+
+  .mb-filter select {
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 0.5rem 2.25rem 0.5rem 0.75rem;
+    font-size: 0.9375rem;
+    color: #1a1a1a;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%2364748b'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z' clip-rule='evenodd' /%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    background-size: 1.25rem;
+    width: 100%;
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .mb-filter select:focus-visible {
+    outline: none;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  }
+
+  .mb-radio,
+  .mb-check {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    cursor: pointer;
+    font-size: 0.9375rem;
+    color: #334155;
+    padding: 0.25rem 0;
+    user-select: none;
+  }
+
+  .mb-radio input,
+  .mb-check input {
+    width: 1.125rem;
+    height: 1.125rem;
+    accent-color: #2563eb;
+    cursor: pointer;
+    margin: 0;
+  }
+
+  /* Main content */
+  .mb-main {
+    min-width: 0;
+  }
+
+  .mb-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .mb-count {
+    margin: 0;
+    font-size: 0.9375rem;
+    color: #475569;
+  }
+
+  .mb-count strong {
+    color: #0f172a;
+  }
+
+  .mb-sort {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  .mb-sort label {
+    font-size: 0.875rem;
+    color: #64748b;
+    font-weight: 500;
+  }
+
+  .mb-sort select {
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 0.5rem 2rem 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    color: #1a1a1a;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%2364748b'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z' clip-rule='evenodd' /%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    background-size: 1.125rem;
+  }
+
+  .mb-sort select:focus-visible {
+    outline: none;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  }
+
+  .mb-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+  }
+
+  .mb-item {
+    background-color: #ffffff;
+    border-radius: 12px;
+    box-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.05),
+      0 1px 2px rgba(0, 0, 0, 0.04);
+    transition: box-shadow 0.2s ease;
+  }
+
+  .mb-item:hover {
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+  }
+
+  .mb-item article {
+    padding: 1.25rem 1.5rem;
+  }
+
+  .mb-item-header {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) auto auto;
+    gap: 1.25rem;
+    align-items: center;
+  }
+
+  .mb-logo {
+    width: 96px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mb-logo img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+
+  .mb-title {
+    min-width: 0;
+  }
+
+  .mb-provider {
+    font-size: 1.125rem;
+    font-weight: 700;
+    margin: 0 0 0.125rem;
+    color: #0f172a;
+  }
+
+  .mb-campaign {
+    font-size: 0.875rem;
+    color: #475569;
+    margin: 0 0 0.5rem;
+  }
+
+  .mb-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .mb-badge {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    padding: 0.1875rem 0.5rem;
+    border-radius: 4px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+  }
+
+  .mb-badge-5g {
+    background-color: #dbeafe;
+    color: #1e40af;
+  }
+
+  .mb-badge-roaming {
+    background-color: #ccfbf1;
+    color: #115e59;
+  }
+
+  .mb-price-area {
+    text-align: right;
+    min-width: 110px;
+  }
+
+  .mb-price {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 0.25rem;
+  }
+
+  .mb-price-value {
+    font-size: 1.625rem;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1;
+  }
+
+  .mb-price-unit {
+    font-size: 0.8125rem;
+    color: #64748b;
+    font-weight: 500;
+  }
+
+  .mb-price-original {
+    font-size: 0.75rem;
+    color: #94a3b8;
+    margin: 0.25rem 0 0;
+  }
+
+  .mb-promotion {
+    font-size: 0.6875rem;
+    color: #b45309;
+    background-color: #fef3c7;
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+    margin: 0.375rem 0 0;
+    font-weight: 500;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 220px;
+    margin-left: auto;
+    text-align: left;
+    line-height: 1.35;
+  }
+
+  .mb-cta {
+    align-self: center;
+  }
+
+  .mb-cta-link {
+    background-color: #16a34a;
+    color: #ffffff;
+    text-decoration: none;
+    padding: 0.625rem 1.125rem;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 0.9375rem;
+    transition:
+      background-color 0.15s ease,
+      transform 0.1s ease;
+    white-space: nowrap;
+    display: inline-block;
+  }
+
+  .mb-cta-link:hover {
+    background-color: #15803d;
+  }
+
+  .mb-cta-link:active {
+    transform: translateY(1px);
+  }
+
+  .mb-specs {
+    margin: 0.875rem 0 0;
+    padding-top: 0.875rem;
+    border-top: 1px solid #f1f5f9;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.75rem;
+  }
+
+  .mb-spec {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .mb-spec dt {
+    font-size: 0.6875rem;
+    color: #94a3b8;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+  }
+
+  .mb-spec dd {
+    font-size: 0.875rem;
+    color: #1a1a1a;
+    margin: 0;
+    font-weight: 500;
+  }
+
+  .mb-empty {
+    background-color: #ffffff;
+    border-radius: 12px;
+    padding: 3rem 1.5rem;
+    text-align: center;
+    color: #64748b;
+    font-size: 1rem;
+    margin: 1rem 0 0;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* Tablet */
+  @media (max-width: 980px) {
+    .mb-layout {
+      grid-template-columns: 1fr;
+    }
+
+    .mb-sidebar {
+      position: static;
+    }
+
+    .mb-item-header {
+      grid-template-columns: 80px minmax(0, 1fr) auto;
+      grid-template-areas:
+        'logo title price'
+        'cta cta cta';
+      gap: 0.875rem 1rem;
+    }
+
+    .mb-logo {
+      grid-area: logo;
+      width: 80px;
+    }
+
+    .mb-title {
+      grid-area: title;
+    }
+
+    .mb-price-area {
+      grid-area: price;
+    }
+
+    .mb-cta {
+      grid-area: cta;
+    }
+
+    .mb-cta-link {
+      display: block;
+      text-align: center;
+      padding: 0.75rem 1rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .mb-toplist {
+      padding: 2.5rem 1rem;
+    }
+
+    .mb-item article {
+      padding: 1rem;
+    }
+
+    .mb-item-header {
+      grid-template-columns: 56px minmax(0, 1fr) auto;
+      grid-template-areas:
+        'logo title price'
+        'cta cta cta';
+      gap: 0.75rem;
+      align-items: center;
+    }
+
+    .mb-logo {
+      width: 56px;
+      height: 36px;
+    }
+
+    .mb-provider {
+      font-size: 1rem;
+    }
+
+    .mb-campaign {
+      font-size: 0.8125rem;
+      margin-bottom: 0.375rem;
+    }
+
+    .mb-price-area {
+      min-width: 0;
+      max-width: 150px;
+    }
+
+    .mb-price-value {
+      font-size: 1.375rem;
+    }
+
+    .mb-price-unit {
+      font-size: 0.75rem;
+    }
+
+    .mb-price-original {
+      font-size: 0.6875rem;
+    }
+
+    .mb-promotion {
+      font-size: 0.625rem;
+      max-width: 100%;
+    }
+
+    .mb-toolbar {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .mb-sort {
+      justify-content: space-between;
+    }
+  }
+</style>
+
+<script is:inline>
+  (function () {
+    const details = document.querySelector('.mb-filters-details');
+    if (!details) return;
+    const mq = window.matchMedia('(max-width: 980px)');
+    function sync() {
+      if (mq.matches) {
+        details.removeAttribute('open');
+      } else {
+        details.setAttribute('open', '');
+      }
+    }
+    sync();
+    mq.addEventListener('change', sync);
+  })();
+</script>
+
+<script>
+  const toplist = document.getElementById('toplist');
+  const visibleCountEl = document.getElementById('visible-count');
+
+  if (toplist) {
+    const items = Array.from(
+      toplist.querySelectorAll<HTMLElement>('.mb-item')
+    );
+    const filterControls = document.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement
+    >('[data-filter]');
+    const filterForm = document.querySelector<HTMLFormElement>('.mb-filters');
+    const emptyState = document.querySelector<HTMLElement>('.mb-empty');
+
+    function getFilterValues(): Record<string, string> {
+      const values: Record<string, string> = {};
+      filterControls.forEach((el) => {
+        const key = (el as HTMLElement).dataset.filter!;
+        if (el instanceof HTMLInputElement) {
+          if (el.type === 'checkbox') {
+            if (el.checked) values[key] = el.value;
+          } else if (el.type === 'radio') {
+            if (el.checked) values[key] = el.value;
+          }
+        } else if (el instanceof HTMLSelectElement) {
+          values[key] = el.value;
+        }
+      });
+      return values;
+    }
+
+    function applyFilters() {
+      const values = getFilterValues();
+
+      let visible = items.filter((item) => {
+        if (values.operator && item.dataset.operator !== values.operator)
+          return false;
+        if (values.provider && item.dataset.provider !== values.provider)
+          return false;
+        if (values.data && values.data !== '0') {
+          const itemData = Number(item.dataset.data);
+          if (values.data === 'unlimited') {
+            if (itemData !== Number.MAX_SAFE_INTEGER) return false;
+          } else {
+            const min = Number(values.data);
+            if (itemData < min) return false;
+          }
+        }
+        if (values['5g'] && item.dataset['5g'] !== '1') return false;
+        if (values.esim && item.dataset.esim !== '1') return false;
+        if (values.streaming && item.dataset.streaming !== '1') return false;
+        if (values.binding && item.dataset.binding !== '0') return false;
+        return true;
+      });
+
+      const sort = values.sort || 'price-asc';
+      visible.sort((a, b) => {
+        switch (sort) {
+          case 'price-asc':
+            return Number(a.dataset.price) - Number(b.dataset.price);
+          case 'price-desc':
+            return Number(b.dataset.price) - Number(a.dataset.price);
+          case 'data-desc':
+            return Number(b.dataset.data) - Number(a.dataset.data);
+          case 'data-asc':
+            return Number(a.dataset.data) - Number(b.dataset.data);
+          default:
+            return 0;
+        }
+      });
+
+      items.forEach((item) => {
+        item.hidden = true;
+      });
+      visible.forEach((item) => {
+        item.hidden = false;
+        toplist!.appendChild(item);
+      });
+
+      if (emptyState) emptyState.hidden = visible.length > 0;
+      if (visibleCountEl) visibleCountEl.textContent = String(visible.length);
+    }
+
+    filterControls.forEach((el) => {
+      el.addEventListener('change', applyFilters);
+    });
+
+    if (filterForm) {
+      filterForm.addEventListener('submit', (e) => e.preventDefault());
+      filterForm.addEventListener('reset', () => {
+        requestAnimationFrame(applyFilters);
+      });
+    }
+  }
+</script>
